@@ -25,9 +25,28 @@ class DeltaClient:
         return data
 
     def products(self):
-        data = self._get("/v2/products", {"page_size": 500})
-        result = data.get("result", []) if isinstance(data,dict) else []
-        return result if isinstance(result,list) else []
+        # Ask the exchange for the option product types explicitly. The unfiltered
+        # catalogue can be paginated and its first page may not contain options.
+        all_rows = []
+        after = None
+        for _ in range(20):  # defensive pagination ceiling
+            params = {
+                "contract_types": "call_options,put_options",
+                "states": "live",
+                "page_size": 500,
+            }
+            if after:
+                params["after"] = after
+            data = self._get("/v2/products", params)
+            rows = data.get("result", []) if isinstance(data, dict) else []
+            if isinstance(rows, list):
+                all_rows.extend(rows)
+            meta = data.get("meta", {}) if isinstance(data, dict) else {}
+            next_after = meta.get("after") if isinstance(meta, dict) else None
+            if not next_after or next_after == after or not rows:
+                break
+            after = next_after
+        return all_rows
 
     def ticker(self, symbol):
         data = self._get(f"/v2/tickers/{symbol}")

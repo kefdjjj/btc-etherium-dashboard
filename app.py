@@ -70,20 +70,38 @@ def product_label(p):
 options = []
 for p in products:
     product_type = str(get_field(p, "product_type", "contract_type") or "").lower()
-    underlying = str(get_field(p, "underlying_asset", "underlying") or "").upper()
     symbol = str(p.get("symbol", "")).upper()
-    is_option = product_type in ("call_options", "put_options") or "option" in product_type or symbol.startswith(("C-BTC-", "P-BTC-", "C-ETH-", "P-ETH-"))
-    is_btc_eth = underlying in ("BTC", "ETH") or any(x in symbol for x in ("-BTC-", "-ETH-"))
+    # Delta option symbols are C-BTC-<strike>-DDMMYY / P-ETH-<strike>-DDMMYY.
+    parts = symbol.split("-")
+    symbol_underlying = parts[1] if len(parts) >= 4 and parts[0] in ("C", "P") else ""
+    raw_underlying = get_field(p, "underlying_asset_symbol", "underlying_asset", "underlying")
+    if isinstance(raw_underlying, dict):
+        raw_underlying = raw_underlying.get("symbol") or raw_underlying.get("asset_symbol")
+    underlying = str(raw_underlying or symbol_underlying).upper()
+    is_option = product_type in ("call_options", "put_options") or "option" in product_type or (len(parts) >= 4 and parts[0] in ("C", "P"))
+    is_btc_eth = underlying in ("BTC", "ETH")
     state = str(p.get("state", "live")).lower()
     if is_option and is_btc_eth and state not in ("expired", "settled", "inactive"):
-        p["_underlying"] = underlying or ("BTC" if "BTC" in symbol else "ETH")
+        p["_underlying"] = underlying
         p["_option_type"] = "CALL" if product_type == "call_options" or symbol.startswith("C-") else "PUT"
-        p["_strike"] = get_field(p, "strike_price", "strike")
-        p["_expiry"] = get_field(p, "settlement_time", "expiry_date", "expiration_date")
+        p["_strike"] = get_field(p, "strike_price", "strike") or (parts[2] if len(parts) >= 4 else None)
+        expiry = get_field(p, "expiry_date", "expiration_date", "settlement_time")
+        if not expiry and len(parts) >= 4:
+            try:
+                from datetime import datetime
+                expiry = datetime.strptime(parts[3], "%d%m%y").strftime("%Y-%m-%d")
+            except ValueError:
+                expiry = parts[3]
+        p["_expiry"] = expiry
         options.append(p)
 
 if not options:
-    st.error("No live BTC/ETH option contracts were returned by this API region. Check the selected region or current listings.")
+    st.error("Delta returned no live BTC/ETH option contracts for the selected API region.")
+    st.caption(f"Products returned by the filtered options request: {len(products)}. Check the API region, live listings, and Delta product catalogue.")
+    with st.expander("API diagnostic"):
+        st.write("Expected Delta option symbols look like `C-BTC-STRIKE-DDMMYY` or `P-ETH-STRIKE-DDMMYY`.")
+        st.write("The app now requests `call_options,put_options` with `states=live` and follows pagination.")
+        st.write("If the API returns zero products, this is an exchange/API-region listing issue rather than a strike-selector issue.")
     st.stop()
 
 with st.sidebar:
