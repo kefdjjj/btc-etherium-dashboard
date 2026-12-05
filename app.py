@@ -109,8 +109,23 @@ with st.sidebar:
     st.header("Option selector")
     underlying_choice = st.selectbox("Underlying", ["BTC", "ETH"])
     available = [p for p in options if p["_underlying"] == underlying_choice]
-    expiry_values = sorted({str(p["_expiry"])[:10] for p in available if p["_expiry"]}, reverse=False)
-    expiry_choice = st.selectbox("Expiry", ["All available"] + expiry_values)
+    from datetime import date
+    today = date.today()
+    all_expiries = sorted({str(p["_expiry"])[:10] for p in available if p["_expiry"]})
+    # Prefer the nearest expiry that has not expired. If every listed expiry is
+    # already past (or the API uses an unparseable format), fall back to the
+    # earliest expiry returned by the exchange.
+    future_expiries = []
+    for expiry_text in all_expiries:
+        try:
+            if date.fromisoformat(expiry_text) >= today:
+                future_expiries.append(expiry_text)
+        except ValueError:
+            continue
+    expiry_values = future_expiries or all_expiries
+    expiry_options = ["All available"] + expiry_values
+    expiry_default = 1 if expiry_values else 0
+    expiry_choice = st.selectbox("Expiry (nearest first)", expiry_options, index=expiry_default)
     type_choice = st.selectbox("Option type", ["CALL + PUT", "CALL only", "PUT only"])
     if expiry_choice != "All available":
         available = [p for p in available if str(p["_expiry"])[:10] == expiry_choice]
@@ -144,7 +159,10 @@ with st.expander(f"{underlying_choice} option chain · {expiry_choice}", expande
 left, right = st.columns([3,1])
 with left:
     st.markdown(f"### {selected}")
-    st.caption(f"Type: {product.get('product_type', product.get('contract_type','—'))} · Underlying: {product.get('underlying_asset','—')} · State: {product.get('state','—')}")
+    underlying_meta = product.get("underlying_asset_symbol") or product.get("underlying_asset") or product.get("_underlying") or "—"
+    if isinstance(underlying_meta, dict):
+        underlying_meta = underlying_meta.get("symbol") or underlying_meta.get("name") or "—"
+    st.caption(f"Type: {product.get('product_type', product.get('contract_type','—'))} · Underlying: {underlying_meta} · State: {product.get('state','—')}")
 with right:
     st.caption(f"Last refresh: {datetime.now().strftime('%H:%M:%S')}")
 
