@@ -32,14 +32,15 @@ div.stButton>button{border-radius:10px}
 
 st.title("📊 Delta Exchange · Order Flow Terminal")
 st.caption("BTC & ETH Options  •  Candles  •  Footprint  •  Buying vs Selling  •  Liquidity")
-st.markdown("""
-<div class="stepbar">
-<span class="step done">1 · CONTRACT</span>
-<span class="step done">2 · PRICE ACTION</span>
-<span class="step active">3 · ORDER FLOW</span>
-<span class="step">4 · KEY LEVELS</span>
-</div>
-""", unsafe_allow_html=True)
+st.markdown("**Analysis workspace**")
+view = st.radio(
+    "Choose analysis view",
+    ["3 · ORDER FLOW", "2 · PRICE ACTION", "4 · KEY LEVELS"],
+    index=0,
+    horizontal=True,
+    label_visibility="collapsed",
+    key="analysis_view"
+)
 
 with st.sidebar:
     st.header("Market settings")
@@ -211,91 +212,115 @@ m3.metric("Index / spot", f"{index:,.4f}" if index is not None else "—")
 m4.metric("24h volume", f"{float(day_vol):,.2f}" if num(day_vol) is not None else "—")
 m5.metric("Recent trades", len(trades))
 
-if candles.empty:
-    st.warning("No candle history returned for this contract.")
-else:
-    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=.04,
-                        row_heights=[.76,.24])
-    fig.add_trace(go.Candlestick(x=candles["time"], open=candles["open"], high=candles["high"],
-                                 low=candles["low"], close=candles["close"], name="Price"), row=1,col=1)
-    fig.add_trace(go.Bar(x=candles["time"], y=candles["volume"], name="Volume", marker_color="#64748b"), row=2,col=1)
-    fig.update_layout(height=560, template="plotly_white", paper_bgcolor="#fffdf8", plot_bgcolor="#fffdf8",
-                      margin=dict(l=10,r=10,t=25,b=10), xaxis_rangeslider_visible=False,
-                      legend_orientation="h", font=dict(color="#373329"))
-    fig.update_yaxes(title_text="Price", row=1,col=1)
-    fig.update_yaxes(title_text="Volume", row=2,col=1)
-    st.plotly_chart(fig, use_container_width=True)
+if view == "3 · ORDER FLOW":
+    st.divider()
+    st.subheader("3 · Order Flow Footprint")
+    st.caption("SELLING and BUYING volume grouped at each traded price — matching the side-by-side footprint layout in your reference video. Data is based on the recent public trade prints returned by Delta.")
+    step = st.number_input("Price bucket size", min_value=0.000001, value=float(product.get("tick_size") or 10.0), format="%.8f")
+    fp = build_footprint(trades, step)
+    if fp.empty:
+        st.info("No recent trade prints available to build a footprint.")
+    else:
+        total_buy = fp["buy_volume"].sum()
+        total_sell = fp["sell_volume"].sum()
+        delta = total_buy-total_sell
+        a,b,c = st.columns(3)
+        a.metric("Aggressive buy volume", f"{total_buy:,.4f}")
+        b.metric("Aggressive sell volume", f"{total_sell:,.4f}")
+        c.metric("Net trade delta", f"{delta:+,.4f}")
+        fp["delta"] = fp["buy_volume"] - fp["sell_volume"]
+        fp["imbalance"] = fp.apply(lambda r: (r.buy_volume / r.sell_volume) if r.sell_volume else None, axis=1)
+        ladder = fp.sort_values("price", ascending=False).copy()
+        ladder["Selling"] = ladder["sell_volume"]
+        ladder["Buying"] = ladder["buy_volume"]
+        ladder["Delta"] = ladder["delta"]
+        ladder["Buy/Sell"] = ladder["imbalance"]
+        ladder = ladder.rename(columns={"price":"Price"})
+        ladder = ladder[["Price","Selling","Buying","Delta","Buy/Sell"]]
+        max_sell = max(float(ladder["Selling"].max()), 1e-9)
+        max_buy = max(float(ladder["Buying"].max()), 1e-9)
+        def shade_sell(v):
+            alpha = 0.10 + 0.42 * min(float(v)/max_sell, 1)
+            return f"background-color: rgba(220, 72, 85, {alpha:.2f}); color:#5e252b; font-weight:600"
+        def shade_buy(v):
+            alpha = 0.10 + 0.42 * min(float(v)/max_buy, 1)
+            return f"background-color: rgba(42, 160, 104, {alpha:.2f}); color:#174b32; font-weight:600"
+        styled = (ladder.style
+                  .format({"Price":"{:,.4f}","Selling":"{:,.4f}","Buying":"{:,.4f}","Delta":"{:+,.4f}","Buy/Sell":lambda v: f"{v:.2f}x" if pd.notna(v) else "—"})
+                  .map(shade_sell, subset=["Selling"])
+                  .map(shade_buy, subset=["Buying"])
+                  .set_properties(**{"text-align":"center","border":"1px solid #eee7d8"})
+                  .set_table_styles([{"selector":"th","props":[("background-color","#eee8d8"),("color","#4b4538"),("text-align","center")]}]))
+        st.markdown("**SELLING**　　　　　　　　　**BUYING**")
+        st.dataframe(styled, use_container_width=True, hide_index=True, height=min(560, 42*len(ladder)+45))
+        st.caption("Darker red/green cells indicate larger traded volume at that price. This is a visual intensity scale, not an exchange-defined signal.")
 
-st.divider()
-st.subheader("3 · Order Flow Footprint")
-st.caption("SELLING and BUYING volume grouped at each traded price — matching the side-by-side footprint layout in your reference video. Data is based on the recent public trade prints returned by Delta.")
-step = st.number_input("Price bucket size", min_value=0.000001, value=float(product.get("tick_size") or 10.0), format="%.8f")
-fp = build_footprint(trades, step)
-if fp.empty:
-    st.info("No recent trade prints available to build a footprint.")
-else:
-    total_buy = fp["buy_volume"].sum()
-    total_sell = fp["sell_volume"].sum()
-    delta = total_buy-total_sell
-    a,b,c = st.columns(3)
-    a.metric("Aggressive buy volume", f"{total_buy:,.4f}")
-    b.metric("Aggressive sell volume", f"{total_sell:,.4f}")
-    c.metric("Net trade delta", f"{delta:+,.4f}")
-    fp["delta"] = fp["buy_volume"] - fp["sell_volume"]
-    fp["imbalance"] = fp.apply(lambda r: (r.buy_volume / r.sell_volume) if r.sell_volume else None, axis=1)
-    ladder = fp.sort_values("price", ascending=False).copy()
-    ladder["Selling"] = ladder["sell_volume"]
-    ladder["Buying"] = ladder["buy_volume"]
-    ladder["Delta"] = ladder["delta"]
-    ladder["Buy/Sell"] = ladder["imbalance"]
-    ladder = ladder.rename(columns={"price":"Price"})
-    ladder = ladder[["Price","Selling","Buying","Delta","Buy/Sell"]]
-    max_sell = max(float(ladder["Selling"].max()), 1e-9)
-    max_buy = max(float(ladder["Buying"].max()), 1e-9)
-    def shade_sell(v):
-        alpha = 0.10 + 0.42 * min(float(v)/max_sell, 1)
-        return f"background-color: rgba(220, 72, 85, {alpha:.2f}); color:#5e252b; font-weight:600"
-    def shade_buy(v):
-        alpha = 0.10 + 0.42 * min(float(v)/max_buy, 1)
-        return f"background-color: rgba(42, 160, 104, {alpha:.2f}); color:#174b32; font-weight:600"
-    styled = (ladder.style
-              .format({"Price":"{:,.4f}","Selling":"{:,.4f}","Buying":"{:,.4f}","Delta":"{:+,.4f}","Buy/Sell":lambda v: f"{v:.2f}x" if pd.notna(v) else "—"})
-              .map(shade_sell, subset=["Selling"])
-              .map(shade_buy, subset=["Buying"])
-              .set_properties(**{"text-align":"center","border":"1px solid #eee7d8"})
-              .set_table_styles([{"selector":"th","props":[("background-color","#eee8d8"),("color","#4b4538"),("text-align","center")]}]))
-    st.markdown("**SELLING**　　　　　　　　　**BUYING**")
-    st.dataframe(styled, use_container_width=True, hide_index=True, height=min(560, 42*len(ladder)+45))
-    st.caption("Darker red/green cells indicate larger traded volume at that price. This is a visual intensity scale, not an exchange-defined signal.")
 
-st.divider()
-st.subheader("Live Liquidity · L2 Order Book")
-bids, asks, imbalance = summarize_orderbook(book)
-x,y,z = st.columns(3)
-x.metric("Bid depth", f"{bids:,.2f}")
-y.metric("Ask depth", f"{asks:,.2f}")
-z.metric("Bid/ask depth imbalance", f"{imbalance:+.1%}" if imbalance is not None else "—")
-ob = book.get("result", book)
-buy = ob.get("buy", []) if isinstance(ob,dict) else []
-sell = ob.get("sell", []) if isinstance(ob,dict) else []
-bid_df = pd.DataFrame([{"Bid price": num(r.get("price")), "Bid size": num(r.get("size") or r.get("depth"))} for r in buy])
-ask_df = pd.DataFrame([{"Ask price": num(r.get("price")), "Ask size": num(r.get("size") or r.get("depth"))} for r in sell])
-c1,c2 = st.columns(2)
-with c1:
-    st.markdown("**Bids**")
-    st.dataframe(bid_df, use_container_width=True, hide_index=True)
-with c2:
-    st.markdown("**Asks**")
-    st.dataframe(ask_df, use_container_width=True, hide_index=True)
 
-st.divider()
-st.subheader("Absorption watchlist")
-flags = absorption_flags(fp)
-if flags:
-    for f in flags:
-        st.write(f"• {f}")
+elif view == "2 · PRICE ACTION":
+    st.divider()
+    st.subheader("2 · Price Action · Candlestick Chart")
+    if candles.empty:
+        st.warning("No candle history returned for this contract.")
+    else:
+        fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=.04,
+                            row_heights=[.76,.24])
+        fig.add_trace(go.Candlestick(x=candles["time"], open=candles["open"], high=candles["high"],
+                                     low=candles["low"], close=candles["close"], name="Price"), row=1,col=1)
+        fig.add_trace(go.Bar(x=candles["time"], y=candles["volume"], name="Volume", marker_color="#64748b"), row=2,col=1)
+        fig.update_layout(height=560, template="plotly_white", paper_bgcolor="#fffdf8", plot_bgcolor="#fffdf8",
+                          margin=dict(l=10,r=10,t=25,b=10), xaxis_rangeslider_visible=False,
+                          legend_orientation="h", font=dict(color="#373329"))
+        fig.update_yaxes(title_text="Price", row=1,col=1)
+        fig.update_yaxes(title_text="Volume", row=2,col=1)
+        st.plotly_chart(fig, use_container_width=True)
+
+
+
 else:
-    st.info("No standout absorption candidate in the currently available recent prints. Absorption is a heuristic and needs price-reaction confirmation.")
+    st.subheader("4 · Key Levels")
+    st.caption("Key levels are calculated from the currently loaded candle history. They are reference levels, not guaranteed support or resistance.")
+    if not candles.empty:
+        recent = candles.tail(min(50, len(candles)))
+        support = float(recent["low"].min())
+        resistance = float(recent["high"].max())
+        k1, k2, k3 = st.columns(3)
+        k1.metric("Recent support", f"{support:,.4f}")
+        k2.metric("Recent resistance", f"{resistance:,.4f}")
+        k3.metric("Latest close", f"{float(recent['close'].iloc[-1]):,.4f}")
+    else:
+        st.info("No candle history available to calculate key levels.")
+
+if view == "3 · ORDER FLOW":
+    st.divider()
+    st.subheader("Live Liquidity · L2 Order Book")
+    bids, asks, imbalance = summarize_orderbook(book)
+    x,y,z = st.columns(3)
+    x.metric("Bid depth", f"{bids:,.2f}")
+    y.metric("Ask depth", f"{asks:,.2f}")
+    z.metric("Bid/ask depth imbalance", f"{imbalance:+.1%}" if imbalance is not None else "—")
+    ob = book.get("result", book)
+    buy = ob.get("buy", []) if isinstance(ob,dict) else []
+    sell = ob.get("sell", []) if isinstance(ob,dict) else []
+    bid_df = pd.DataFrame([{"Bid price": num(r.get("price")), "Bid size": num(r.get("size") or r.get("depth"))} for r in buy])
+    ask_df = pd.DataFrame([{"Ask price": num(r.get("price")), "Ask size": num(r.get("size") or r.get("depth"))} for r in sell])
+    c1,c2 = st.columns(2)
+    with c1:
+        st.markdown("**Bids**")
+        st.dataframe(bid_df, use_container_width=True, hide_index=True)
+    with c2:
+        st.markdown("**Asks**")
+        st.dataframe(ask_df, use_container_width=True, hide_index=True)
+
+    st.divider()
+    st.subheader("Absorption watchlist")
+    flags = absorption_flags(fp)
+    if flags:
+        for f in flags:
+            st.write(f"• {f}")
+    else:
+        st.info("No standout absorption candidate in the currently available recent prints. Absorption is a heuristic and needs price-reaction confirmation.")
+
 
 with st.expander("Data & methodology"):
     st.markdown("""
