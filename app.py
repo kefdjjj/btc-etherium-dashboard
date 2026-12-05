@@ -12,14 +12,34 @@ from orderflow import build_footprint, summarize_orderbook, absorption_flags
 st.set_page_config(page_title="Delta Order Flow Terminal", page_icon="📊", layout="wide")
 st.markdown("""
 <style>
-.block-container{padding-top:1rem;padding-bottom:2rem}
-[data-testid="stMetric"]{background:#111827;border:1px solid #263244;padding:12px;border-radius:10px}
-.small-muted{color:#9ca3af;font-size:12px}
+.stApp{background:#f4f0e3;color:#29261f}
+.block-container{padding-top:1.2rem;padding-bottom:2rem;max-width:1500px}
+h1,h2,h3{color:#211f1a}
+[data-testid="stMetric"]{background:#fffdf7;border:1px solid #ded6c2;padding:12px;border-radius:12px}
+[data-testid="stMetricLabel"]{color:#716b5d}
+[data-testid="stMetricValue"]{color:#25231e}
+[data-testid="stExpander"]{background:#fffdf8;border:1px solid #ded6c2;border-radius:12px}
+div[data-baseweb="select"]>div{background:#fffdf8;border-color:#d9d1bf}
+div.stButton>button{border-radius:10px}
+.small-muted{color:#8a806b;font-size:12px}
+.stepbar{display:flex;gap:9px;flex-wrap:wrap;margin:12px 0 20px}
+.step{border:1px solid #d6cdb8;border-radius:22px;padding:6px 13px;color:#817862;font-size:12px;font-weight:700;letter-spacing:.04em;background:#f8f5eb}
+.step.active{background:#c39316;border-color:#c39316;color:#211b0c}
+.step.done{border-color:#64a887;color:#32815f;background:#eff8f1}
+.panel{background:#fffdf8;border:1px solid #ded6c2;border-radius:14px;padding:14px}
 </style>
 """, unsafe_allow_html=True)
 
 st.title("📊 Delta Exchange · Order Flow Terminal")
-st.caption("Candles • Footprint • Aggressor delta • Liquidity • Absorption | Public market data")
+st.caption("BTC & ETH Options  •  Candles  •  Footprint  •  Buying vs Selling  •  Liquidity")
+st.markdown("""
+<div class="stepbar">
+<span class="step done">1 · CONTRACT</span>
+<span class="step done">2 · PRICE ACTION</span>
+<span class="step active">3 · ORDER FLOW</span>
+<span class="step">4 · KEY LEVELS</span>
+</div>
+""", unsafe_allow_html=True)
 
 with st.sidebar:
     st.header("Market settings")
@@ -158,11 +178,8 @@ with st.expander(f"{underlying_choice} option chain · {expiry_choice}", expande
 
 left, right = st.columns([3,1])
 with left:
-    st.markdown(f"### {selected}")
-    underlying_meta = product.get("underlying_asset_symbol") or product.get("underlying_asset") or product.get("_underlying") or "—"
-    if isinstance(underlying_meta, dict):
-        underlying_meta = underlying_meta.get("symbol") or underlying_meta.get("name") or "—"
-    st.caption(f"Type: {product.get('product_type', product.get('contract_type','—'))} · Underlying: {underlying_meta} · State: {product.get('state','—')}")
+    st.markdown(f"### {underlying_choice} · {selected}")
+    st.caption(f"{product.get('_option_type','OPTION')} OPTION  ·  STRIKE {product.get('_strike','—')}  ·  EXPIRY {str(product.get('_expiry','—'))[:10]}  ·  {product.get('state','—').upper()}")
 with right:
     st.caption(f"Last refresh: {datetime.now().strftime('%H:%M:%S')}")
 
@@ -202,15 +219,16 @@ else:
     fig.add_trace(go.Candlestick(x=candles["time"], open=candles["open"], high=candles["high"],
                                  low=candles["low"], close=candles["close"], name="Price"), row=1,col=1)
     fig.add_trace(go.Bar(x=candles["time"], y=candles["volume"], name="Volume", marker_color="#64748b"), row=2,col=1)
-    fig.update_layout(height=610, template="plotly_dark", margin=dict(l=10,r=10,t=25,b=10),
-                      xaxis_rangeslider_visible=False, legend_orientation="h")
+    fig.update_layout(height=560, template="plotly_white", paper_bgcolor="#fffdf8", plot_bgcolor="#fffdf8",
+                      margin=dict(l=10,r=10,t=25,b=10), xaxis_rangeslider_visible=False,
+                      legend_orientation="h", font=dict(color="#373329"))
     fig.update_yaxes(title_text="Price", row=1,col=1)
     fig.update_yaxes(title_text="Volume", row=2,col=1)
     st.plotly_chart(fig, use_container_width=True)
 
 st.divider()
-st.subheader("Order Flow Footprint")
-st.caption("Recent public trades grouped into price buckets. Buy/sell refers to the aggressor side reported by Delta; this is trade flow, not the full historical exchange tape.")
+st.subheader("3 · Order Flow Footprint")
+st.caption("SELLING and BUYING volume grouped at each traded price — matching the side-by-side footprint layout in your reference video. Data is based on the recent public trade prints returned by Delta.")
 step = st.number_input("Price bucket size", min_value=0.000001, value=float(product.get("tick_size") or 10.0), format="%.8f")
 fp = build_footprint(trades, step)
 if fp.empty:
@@ -225,20 +243,30 @@ else:
     c.metric("Net trade delta", f"{delta:+,.4f}")
     fp["delta"] = fp["buy_volume"] - fp["sell_volume"]
     fp["imbalance"] = fp.apply(lambda r: (r.buy_volume / r.sell_volume) if r.sell_volume else None, axis=1)
-    show = fp.sort_values("price", ascending=False).copy()
-    show["buy_volume"] = show["buy_volume"].map(lambda x:f"{x:,.4f}")
-    show["sell_volume"] = show["sell_volume"].map(lambda x:f"{x:,.4f}")
-    show["delta"] = show["delta"].map(lambda x:f"{x:+,.4f}")
-    show["imbalance"] = show["imbalance"].map(lambda x:f"{x:.2f}x" if pd.notna(x) else "—")
-    show = show.rename(columns={"price":"Price","buy_volume":"Buying","sell_volume":"Selling","delta":"Delta","imbalance":"Buy/Sell"})
-    st.dataframe(show[["Price","Buying","Selling","Delta","Buy/Sell"]], use_container_width=True, hide_index=True)
-    bar = go.Figure()
-    bar.add_trace(go.Bar(y=fp["price"], x=fp["sell_volume"], orientation="h", name="Aggressive sells", marker_color="#ef4444"))
-    bar.add_trace(go.Bar(y=fp["price"], x=fp["buy_volume"], orientation="h", name="Aggressive buys", marker_color="#22c55e"))
-    bar.update_layout(barmode="overlay", template="plotly_dark", height=420,
-                      title="Volume at price · recent trades", xaxis_title="Contracts / size",
-                      yaxis_title="Price", margin=dict(l=10,r=10,t=40,b=10))
-    st.plotly_chart(bar, use_container_width=True)
+    ladder = fp.sort_values("price", ascending=False).copy()
+    ladder["Selling"] = ladder["sell_volume"]
+    ladder["Buying"] = ladder["buy_volume"]
+    ladder["Delta"] = ladder["delta"]
+    ladder["Buy/Sell"] = ladder["imbalance"]
+    ladder = ladder.rename(columns={"price":"Price"})
+    ladder = ladder[["Price","Selling","Buying","Delta","Buy/Sell"]]
+    max_sell = max(float(ladder["Selling"].max()), 1e-9)
+    max_buy = max(float(ladder["Buying"].max()), 1e-9)
+    def shade_sell(v):
+        alpha = 0.10 + 0.42 * min(float(v)/max_sell, 1)
+        return f"background-color: rgba(220, 72, 85, {alpha:.2f}); color:#5e252b; font-weight:600"
+    def shade_buy(v):
+        alpha = 0.10 + 0.42 * min(float(v)/max_buy, 1)
+        return f"background-color: rgba(42, 160, 104, {alpha:.2f}); color:#174b32; font-weight:600"
+    styled = (ladder.style
+              .format({"Price":"{:,.4f}","Selling":"{:,.4f}","Buying":"{:,.4f}","Delta":"{:+,.4f}","Buy/Sell":lambda v: f"{v:.2f}x" if pd.notna(v) else "—"})
+              .map(shade_sell, subset=["Selling"])
+              .map(shade_buy, subset=["Buying"])
+              .set_properties(**{"text-align":"center","border":"1px solid #eee7d8"})
+              .set_table_styles([{"selector":"th","props":[("background-color","#eee8d8"),("color","#4b4538"),("text-align","center")]}]))
+    st.markdown("**SELLING**　　　　　　　　　**BUYING**")
+    st.dataframe(styled, use_container_width=True, hide_index=True, height=min(560, 42*len(ladder)+45))
+    st.caption("Darker red/green cells indicate larger traded volume at that price. This is a visual intensity scale, not an exchange-defined signal.")
 
 st.divider()
 st.subheader("Live Liquidity · L2 Order Book")

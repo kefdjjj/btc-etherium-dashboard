@@ -1,6 +1,6 @@
 # Delta Exchange Order Flow Dashboard
 
-A BTC/ETH options-focused Streamlit dashboard inspired by the uploaded order-flow video:
+A BTC/ETH options-focused Streamlit dashboard styled after the uploaded video, with a warm light theme, step navigation, candlestick chart and red/green side-by-side footprint ladder:
 - OHLC candlestick chart with volume
 - Recent-trade footprint aggregated by price
 - Aggressive buy/sell volume and net delta
